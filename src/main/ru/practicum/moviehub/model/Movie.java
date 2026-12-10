@@ -1,6 +1,6 @@
 package ru.practicum.moviehub.model;
 
-public record Movie (
+public record Movie(
     int id,
     String title,
     int year // int для упрощения
