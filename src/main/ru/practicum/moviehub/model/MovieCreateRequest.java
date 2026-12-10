@@ -10,7 +10,7 @@ package ru.practicum.moviehub.model;
 Этого хотелось избежать. Поэтому разделил модели
 */
 
-public record MovieCreateRequest (
+public record MovieCreateRequest(
         String title,
         int year // int для упрощения
 ) {
