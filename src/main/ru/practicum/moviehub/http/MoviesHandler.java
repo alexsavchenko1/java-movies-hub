@@ -130,7 +130,7 @@ public class MoviesHandler extends BaseHttpHandler {
         }
 
         // Получим тело запроса и преобразуем байты в строку в формате JSON
-        try ( InputStream inputStream = ex.getRequestBody()) {
+        try (InputStream inputStream = ex.getRequestBody()) {
             byte[] bytes = inputStream.readAllBytes();
             json = new String(bytes, StandardCharsets.UTF_8);
         }
