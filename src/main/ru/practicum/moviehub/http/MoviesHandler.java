@@ -1,6 +1,5 @@
 package ru.practicum.moviehub.http;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import com.sun.net.httpserver.HttpExchange;
 import ru.practicum.moviehub.model.Movie;
@@ -13,12 +12,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 public class MoviesHandler extends BaseHttpHandler {
     private final MoviesStore moviesStore;
-    private static final Gson GSON = new Gson();
 
     public MoviesHandler(MoviesStore moviesStore) {
         this.moviesStore = moviesStore;
@@ -42,7 +39,7 @@ public class MoviesHandler extends BaseHttpHandler {
 
         // Проверим корректность пути
         if (!isCollection && !isMovie) {
-            sendJson(ex, 404, "{\"error\":\"Некорректный путь\"}");
+            sendNotFound(ex, "Некорректный путь");
             return;
         }
 
@@ -51,7 +48,7 @@ public class MoviesHandler extends BaseHttpHandler {
                 || (isMovie && method.equals("POST"))) {
             ex.getResponseHeaders().set("Allow",
                     isCollection ? "GET, POST" : "GET, DELETE");
-            sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            sendMethodNotAllowed(ex);
             return;
         }
 
@@ -69,7 +66,7 @@ public class MoviesHandler extends BaseHttpHandler {
             default -> {
                 ex.getResponseHeaders().set("Allow",
                         isCollection ? "GET, POST" : "GET, DELETE");
-                sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+                sendMethodNotAllowed(ex);
             }
         }
     }
@@ -83,7 +80,7 @@ public class MoviesHandler extends BaseHttpHandler {
                 if (query == null) {
                     // Получим все фильмы
                     List<Movie> movies = moviesStore.getAllMovies();
-                    sendJson(ex, 200, GSON.toJson(movies));
+                    sendJson(ex, 200, movies);
                 } else {
                     // Получим фильмы по году выпуска
                     handleGetByYear(ex, query);
@@ -93,7 +90,7 @@ public class MoviesHandler extends BaseHttpHandler {
                 // Запрос GET /movies/{id}
                 handleGetById(ex, ps[2]);
             }
-            default -> sendJson(ex, 404, "{\"error\":\"Некорректный путь\"}");
+            default -> sendNotFound(ex, "Некорректный путь");
         }
     }
 
@@ -105,36 +102,39 @@ public class MoviesHandler extends BaseHttpHandler {
         try {
             id = Integer.parseInt(idStr);
         } catch (NumberFormatException e) {
-            sendJson(ex, 400, "{\"error\":\"Некорректный ID\"}");
+            sendBadRequest(ex, "Некорректный ID");
             return;
         }
 
         Optional<Movie> movie = moviesStore.getMovieByID(id);
 
         if (movie.isEmpty()) {
-            sendJson(ex, 404, "{\"error\":\"Фильм не найден\"}");
+            sendNotFound(ex, "Фильм не найден");
             return;
         }
 
         // Извлечём фильм из Optional и отправим клиенту
-        sendJson(ex, 200, GSON.toJson(movie.get()));
+        sendJson(ex, 200, movie.get());
     }
 
     // Обработка метода POST
     private void handlePost(HttpExchange ex) throws IOException {
         // Проверим заголовок Content-Type запроса
         String contentType = ex.getRequestHeaders().getFirst("Content-Type");
+        String json;
 
         if (contentType == null
                 || !contentType.split(";", 2)[0].trim().equalsIgnoreCase("application/json")) {
-            sendJson(ex, 415, "{\"error\":\"Unsupported Media Type\"}");
+            sendUnsupportedMediaType(ex);
             return;
         }
 
         // Получим тело запроса и преобразуем байты в строку в формате JSON
-        InputStream inputStream = ex.getRequestBody();
-        byte[] bytes = inputStream.readAllBytes();
-        String json = new String(bytes, StandardCharsets.UTF_8);
+        try ( InputStream inputStream = ex.getRequestBody()) {
+            byte[] bytes = inputStream.readAllBytes();
+            json = new String(bytes, StandardCharsets.UTF_8);
+        }
+
 
         // Десериализуем JSON в объект MovieCreateRequest
         MovieCreateRequest movie;
@@ -142,12 +142,12 @@ public class MoviesHandler extends BaseHttpHandler {
         try {
             movie = GSON.fromJson(json, MovieCreateRequest.class);
         } catch (JsonSyntaxException e) {
-            sendJson(ex, 400, "{\"error\":\"Некорректный JSON\"}");
+            sendBadRequest(ex, "Некорректный JSON");
             return;
         }
 
         if (movie == null) {
-            sendJson(ex, 400, "{\"error\":\"Отсутствуют данные фильма\"}");
+            sendBadRequest(ex, "Отсутствуют данные фильма");
             return;
         }
 
@@ -167,11 +167,7 @@ public class MoviesHandler extends BaseHttpHandler {
 
         // Если обнаружены ошибки валидации, вернём их клиенту
         if (!details.isEmpty()) {
-            String errorJson = GSON.toJson(Map.of(
-                    "error", "Ошибка валидации",
-                    "details", details
-            ));
-            sendJson(ex, 422, errorJson);
+            sendValidationError(ex, details);
             return;
         }
 
@@ -179,14 +175,14 @@ public class MoviesHandler extends BaseHttpHandler {
         Movie newMovie = moviesStore.addMovie(movie);
 
         // Сериализуем сохранённый фильм и отправим ответ клиенту
-        sendJson(ex, 201, GSON.toJson(newMovie));
+        sendJson(ex, 201, newMovie);
     }
 
     // Обработка метода DELETE
     private void handleDelete(HttpExchange ex, String[] ps) throws IOException {
         // Проверим корректность пути запроса
         if (ps.length != 3) {
-            sendJson(ex, 404, "{\"error\":\"Некорректный путь\"}");
+            sendNotFound(ex, "Некорректный путь");
             return;
         }
 
@@ -196,7 +192,7 @@ public class MoviesHandler extends BaseHttpHandler {
         try {
             id = Integer.parseInt(ps[2]);
         } catch (NumberFormatException e) {
-            sendJson(ex, 400, "{\"error\":\"Некорректный ID\"}");
+            sendBadRequest(ex, "Некорректный ID");
             return;
         }
 
@@ -205,7 +201,7 @@ public class MoviesHandler extends BaseHttpHandler {
 
         // Проверим, существовал ли фильм
         if (deletedMovie.isEmpty()) {
-            sendJson(ex, 404, "{\"error\":\"Фильм не найден\"}");
+            sendNotFound(ex, "Фильм не найден");
             return;
         }
 
@@ -217,7 +213,7 @@ public class MoviesHandler extends BaseHttpHandler {
     private void handleGetByYear(HttpExchange ex, String query) throws IOException {
         // Проверим название параметра запроса
         if (!query.startsWith("year=")) {
-            sendJson(ex, 400, "{\"error\":\"Некорректный параметр запроса -- 'year'\"}");
+            sendBadRequest(ex, "Некорректный параметр запроса -- 'year'");
             return;
         }
 
@@ -227,22 +223,15 @@ public class MoviesHandler extends BaseHttpHandler {
         try {
             year = Integer.parseInt(query.substring(5));
         } catch (NumberFormatException e) {
-            sendJson(ex, 400, "{\"error\":\"Некорректный параметр запроса -- 'year'\"}");
+            sendBadRequest(ex, "Некорректный параметр запроса -- 'year'");
             return;
         }
-        /*
-        // Проверим допустимый диапазон года
-        if (year < 1888 || year > Year.now().getValue() + 1) {
-            sendJson(ex, 400, "{\"error\":\"Некорректный параметр запроса -- 'year'\"}");
-            return;
-        }
-        */
 
         // Получим фильмы за указанный год
         List<Movie> movies = moviesStore.getMoviesByYear(year);
 
         // Сериализуем список и отправим ответ клиенту
-        sendJson(ex, 200, GSON.toJson(movies));
+        sendJson(ex, 200, movies);
     }
 
 
